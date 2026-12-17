@@ -15,6 +15,7 @@
 package egress
 
 import (
+	"cmp"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -198,8 +199,9 @@ type egressMockClient struct {
 	// closed, so a test can hold several callers on one fetch.
 	policyGate chan struct{}
 
-	// The nth MintActorJwt call returns "jwt-<n>", expiring
-	// expiration_seconds from now. mintErr, when set, is returned instead.
+	// The nth MintActorJwt call returns mintedJWT or, by default, "jwt-<n>".
+	// mintErr, when set, is returned instead.
+	mintedJWT string
 	mintCalls atomic.Int32
 	lastMint  atomic.Pointer[ateapi.MintActorJwtRequest]
 	mintErr   error
@@ -250,7 +252,7 @@ func (m *egressMockClient) MintActorJwt(ctx context.Context, req *ateapi.MintAct
 		return nil, m.mintErr
 	}
 	return &ateapi.MintActorJwtResponse{
-		ActorJwt:   fmt.Sprintf("jwt-%d", n),
+		ActorJwt:   cmp.Or(m.mintedJWT, fmt.Sprintf("jwt-%d", n)),
 		ExpireTime: timestamppb.New(time.Now().Add(time.Duration(req.GetExpirationSeconds()) * time.Second)),
 	}, nil
 }

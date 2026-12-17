@@ -106,6 +106,20 @@ func TestPatchAtenetEgressInject(t *testing.T) {
 				"--credential-provider-ca-file=",
 			},
 		},
+		{
+			name: "only the middle provider gets actor proof",
+			providers: []config.CredentialProvider{k8s, {
+				Name: "broker", Address: "broker:443", ActorJWTAudience: "https://issuer.example/oidc",
+			}, vault},
+			want: []string{
+				"--credential-provider-name=k8s.io",
+				"--credential-provider-actor-jwt-audience=\n",
+				"--credential-provider-name=broker",
+				"--credential-provider-actor-jwt-audience=https://issuer.example/oidc\n",
+				"--credential-provider-name=vault.example.com",
+				"--credential-provider-actor-jwt-audience=\n",
+			},
+		},
 		{name: "off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

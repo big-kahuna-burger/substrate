@@ -32,9 +32,11 @@ import (
 	"go.ate.dev/substrate/cmd/ateapi/internal/apivalidation"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store"
 	"go.ate.dev/substrate/cmd/ateapi/internal/store/storetest"
+	"go.ate.dev/substrate/internal/actoridjwt"
 	"go.ate.dev/substrate/internal/apierror"
 	"go.ate.dev/substrate/internal/ateattr"
 	"go.ate.dev/substrate/internal/localca"
+	"go.ate.dev/substrate/internal/localjwtauthority"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/resources"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
@@ -1227,6 +1229,53 @@ func (f *fakeActorServiceStore) GetActor(_ context.Context, actorRef resources.A
 		return nil, store.ErrNotFound
 	}
 	return a, nil
+}
+
+type recordingJWTSigner struct {
+	localjwtauthority.Pool
+	signedUIDs []string
+}
+
+func (s *recordingJWTSigner) SignJWT(claims *actoridjwt.Claims) (string, error) {
+	s.signedUIDs = append(s.signedUIDs, claims.Substrate.ActorUID)
+	return "signed", nil
+}
+
+func TestMintActorJwtUID(t *testing.T) {
+	const uid = "3b9f1e77-2c4d-4a80-91be-6d5c8f0a7e21"
+	ref := resources.ActorRef{Atespace: testAtespace, Name: testActorID}
+	actors := &fakeActorServiceStore{actors: map[resources.ActorRef]*ateapi.Actor{
+		ref: {Metadata: &ateapi.ResourceMetadata{Atespace: ref.Atespace, Name: ref.Name, Uid: uid}},
+	}}
+	for _, tc := range []struct {
+		name string
+		opts *ateapi.MintActorJwtRequest_Options
+		want codes.Code
+	}{
+		{"no guard", nil, codes.OK},
+		{"empty guard", &ateapi.MintActorJwtRequest_Options{}, codes.OK},
+		{"same actor", &ateapi.MintActorJwtRequest_Options{Uid: uid}, codes.OK},
+		{"reused name", &ateapi.MintActorJwtRequest_Options{Uid: "586a275e-a71a-4e11-b269-1df6fd2167bd"}, codes.Aborted},
+		{"malformed UID", &ateapi.MintActorJwtRequest_Options{Uid: "invalid"}, codes.InvalidArgument},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			signer := &recordingJWTSigner{}
+			svc := &RPCService{impl: actors, actorIDJWTPool: signer, gates: testGates}
+			resp, err := svc.MintActorJwt(t.Context(), &ateapi.MintActorJwtRequest{
+				Actor: ref.ToObjectRef(), Audiences: []string{"https://issuer.example"}, ExpirationSeconds: 300, Options: tc.opts,
+			})
+			if got := apierror.Code(err); got != tc.want {
+				t.Errorf("MintActorJwt: got %v (%v), want %v", got, err, tc.want)
+			}
+			if tc.want != codes.OK {
+				if resp != nil || len(signer.signedUIDs) != 0 {
+					t.Error("refused mint signed or returned a JWT")
+				}
+			} else if resp.GetActorJwt() != "signed" || !cmp.Equal(signer.signedUIDs, []string{uid}) {
+				t.Error("expected one JWT signed for the stored actor")
+			}
+		})
+	}
 }
 
 func TestMintActorCertificate(t *testing.T) {

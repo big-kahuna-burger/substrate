@@ -30,6 +30,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"k8s.io/apimachinery/pkg/api/validate/content"
 
@@ -443,6 +445,18 @@ func NormalizeHostname(raw string) (string, bool) {
 		return "", false
 	}
 	return name, true
+}
+
+// ValidateProviderAudience checks a provider's audience against the mint
+// API's length limit. The relying party chooses the value and it need not be
+// a URL: AWS expects sts.amazonaws.com, Entra api://AzureADTokenExchange. It
+// travels as a flag in a manifest, so spaces and control characters are out.
+func ValidateProviderAudience(audience string) error {
+	if audience == "" || len(audience) > 512 || !utf8.ValidString(audience) ||
+		strings.ContainsFunc(audience, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return errors.New("actor JWT audience must be 1 to 512 bytes of UTF-8 without spaces or control characters")
+	}
+	return nil
 }
 
 // TokenURLDestination is the hostname and port a token exchange's token_url

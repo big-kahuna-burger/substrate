@@ -1269,6 +1269,10 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		{"provider name with a query", Options{CredentialProvider: `{"name":"k8s.io?x=1"}`}},
 		{"disabled with a name", Options{CredentialProvider: `{"enabled":false,"name":"k8s.io"}`}},
 		{"disabled with an address", Options{CredentialProvider: `{"enabled":false,"address":"stale.ate-system.svc:50051"}`}},
+		{"disabled with an audience", Options{CredentialProvider: `{"enabled":false,"actorJwtAudience":"https://issuer.example"}`}},
+		{"bundled provider with an audience", Options{CredentialProvider: `{"name":"k8s.io","actorJwtAudience":"https://issuer.example"}`}},
+		{"invalid proof audience", Options{CredentialProvider: `{"name":"broker","address":"broker:443","actorJwtAudience":"issuer example"}`}},
+		{"proof on agentgateway", Options{Router: RouterAgentgateway, CredentialProvider: `{"name":"broker","address":"broker:443","actorJwtAudience":"https://issuer.example"}`}},
 		{"enabled without a name", Options{CredentialProvider: `{"enabled":true}`}},
 		{"kubernetes address without a port", Options{CredentialProvider: `{"name":"k8s.io","address":"secrets.ate-system.svc"}`}},
 		{"other provider without an address", Options{CredentialProvider: `{"name":"vault.example.com"}`}},
@@ -1330,6 +1334,11 @@ func TestCredentialProvider(t *testing.T) {
 			name: "another provider",
 			opts: Options{CredentialProvider: `{"name":"vault.example.com","address":"vault.ate-system.svc:50051"}`},
 			want: CredentialProvider{Name: "vault.example.com", Address: "vault.ate-system.svc:50051"},
+		},
+		{
+			name: "actor proof for a custom provider",
+			opts: Options{Router: RouterEnvoy, CredentialProvider: `{"name":"broker","address":"broker:443","actorJwtAudience":"https://issuer.example/oidc"}`},
+			want: CredentialProvider{Name: "broker", Address: "broker:443", ActorJWTAudience: "https://issuer.example/oidc"},
 		},
 		{
 			name: "whitespace is allowed",

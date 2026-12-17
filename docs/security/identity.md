@@ -80,11 +80,11 @@ Cloud STS), configure `tokenExchange` directly on an egress policy rule — see
 [Token exchange](../guides/egress-credential-injection.md#token-exchange). For
 endpoints that require client authentication or use other protocols (such as
 AWS STS or Microsoft Entra), write a custom credential provider using the
-[credential provider API](../guides/egress-credential-injection.md#the-plugin-api);
-the provider gets the actor JWT by calling `MintActorJwt` with its own SPIFFE
-ID, which needs the
-[`egress_gateway` role](../guides/authorization.md#system-roles)
-(`--egress-gateway-spiffe-id`).
+[credential provider API](../guides/egress-credential-injection.md#the-plugin-api).
+For HTTPS header injection on Envoy, configure
+[actor proof](../guides/egress-credential-injection.md#actor-proof) to have
+the gateway mint the JWT for the provider. The provider does not need the
+`egress_gateway` role.
 
 ## Actor → SaaS with OAuth
 

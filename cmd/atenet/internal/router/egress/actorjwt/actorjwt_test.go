@@ -143,6 +143,29 @@ func TestKeyOnActorAudiencesLifetimeAndClientCert(t *testing.T) {
 	wantToken(t, m, testActor, jwtSource(900, "a", "b"), []byte("cert-1"), "jwt-6")
 }
 
+func TestTokenForUIDKeysOnUIDAndSendsThePrecondition(t *testing.T) {
+	ctl := &fakeControl{}
+	m := newMinter(t, ctl)
+	token := func(uid, want string) {
+		t.Helper()
+		got, err := m.TokenForUID(context.Background(), testActor, uid, jwtSource(900, "a"), nil)
+		if err != nil || got != want {
+			t.Errorf("TokenForUID(%q) = %q, %v, want %q", uid, got, err, want)
+		}
+	}
+	token("uid-1", "jwt-1")
+	if got := ctl.last.Load().GetOptions().GetUid(); got != "uid-1" {
+		t.Errorf("mint precondition UID = %q, want uid-1", got)
+	}
+	token("uid-1", "jwt-1")
+	token("uid-2", "jwt-2")
+	// A caller without a UID shares nothing with one that has it.
+	token("", "jwt-3")
+	if ctl.last.Load().GetOptions() != nil {
+		t.Error("a mint without a UID sent a precondition")
+	}
+}
+
 func TestDoNotCacheErrors(t *testing.T) {
 	ctl := &fakeControl{err: status.Error(codes.Unavailable, "ateapi is down")}
 	m := newMinter(t, ctl)

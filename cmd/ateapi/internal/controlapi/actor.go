@@ -577,6 +577,9 @@ func (s *RPCService) MintActorJwt(ctx context.Context, req *ateapi.MintActorJwtR
 	} else if err != nil {
 		return nil, fmt.Errorf("while retrieving actor: %w", err)
 	}
+	if uid := req.GetOptions().GetUid(); uid != "" && dbActor.GetMetadata().GetUid() != uid {
+		return nil, apierror.Aborted("conflict; actor has been deleted and recreated")
+	}
 
 	// We only issue tokens with audience bindings.
 	if len(req.GetAudiences()) == 0 {

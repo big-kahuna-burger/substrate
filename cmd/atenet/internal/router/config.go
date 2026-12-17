@@ -22,6 +22,7 @@ import (
 	"github.com/spiffe/go-spiffe/v2/spiffeid"
 
 	"go.ate.dev/substrate/cmd/atenet/internal/router/ingress"
+	"go.ate.dev/substrate/internal/egresspolicy"
 	"go.ate.dev/substrate/internal/preview"
 	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 )
@@ -110,6 +111,8 @@ type credentialProviderConfig struct {
 	// ServerNames are the SAN/SNI expected on each provider's serving
 	// certificate. Empty leaves them all unset.
 	ServerNames []string
+	// A nonempty entry opts this provider into actor proof over mTLS.
+	ActorJWTAudiences []string
 	// Insecure dials the provider without TLS; explicit development-only opt-in.
 	Insecure bool
 }
@@ -121,6 +124,20 @@ func (p credentialProviderConfig) validate() error {
 	}
 	if len(p.ServerNames) != 0 && len(p.ServerNames) != len(p.Addresses) {
 		return fmt.Errorf("got %d --credential-provider-server-name for %d --credential-provider-address, want one per address or none", len(p.ServerNames), len(p.Addresses))
+	}
+	if len(p.ActorJWTAudiences) != 0 && len(p.ActorJWTAudiences) != len(p.Addresses) {
+		return fmt.Errorf("--credential-provider-actor-jwt-audience requires one value per provider or none")
+	}
+	for i, audience := range p.ActorJWTAudiences {
+		if audience == "" {
+			continue
+		}
+		if p.Insecure || p.Names[i] == "" {
+			return fmt.Errorf("--credential-provider-actor-jwt-audience requires a named provider using mTLS")
+		}
+		if err := egresspolicy.ValidateProviderAudience(audience); err != nil {
+			return fmt.Errorf("--credential-provider-actor-jwt-audience: %w", err)
+		}
 	}
 	for i, name := range p.Names {
 		if p.Addresses[i] == "" {
@@ -341,6 +358,9 @@ func (c routerConfig) validate() error {
 	}
 	if c.EgressPolicyCacheTTL < 0 {
 		return fmt.Errorf("--egress-policy-cache-ttl must not be negative, got %s (0 disables the cache)", c.EgressPolicyCacheTTL)
+	}
+	if len(c.CredentialProvider.ActorJWTAudiences) > 0 && (!c.Mode.ServesEgress() || c.atenetRouter() != atenetRouterEnvoy) {
+		return fmt.Errorf("--credential-provider-actor-jwt-audience only applies to the egress gateway with the Envoy dataplane")
 	}
 	if c.ClientCertSDSPath != "" && (!c.Mode.ServesEgress() || c.atenetRouter() != atenetRouterEnvoy) {
 		return fmt.Errorf("--client-cert-sds-uds-path only applies to the egress gateway with the Envoy dataplane")

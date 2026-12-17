@@ -22,8 +22,10 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"math/big"
@@ -74,9 +76,9 @@ func bearerTokenResponse(token string) *credprovider.FetchSecretResponse {
 }
 
 func injectionHandlerFor(policy *ateapi.EgressPolicy, provider credprovider.CredentialProviderClient, providerName string) *Handler {
-	var providers map[string]credprovider.CredentialProviderClient
+	var providers map[string]Provider
 	if provider != nil {
-		providers = map[string]credprovider.CredentialProviderClient{providerName: provider}
+		providers = map[string]Provider{providerName: {Client: provider}}
 	}
 	client := &egressMockClient{actor: runningActor(), policy: policy}
 	return New(client, nil, 0, providers, actorjwt.New(client), nil, nil)
@@ -138,6 +140,113 @@ func TestInjectionOnRequestLegs(t *testing.T) {
 			if got := provider.got.GetActorSpiffeId(); got != wantActorSPIFFEID {
 				t.Errorf("actor identity = %q, want %q", got, wantActorSPIFFEID)
 			}
+			if provider.got.GetActorProof() != nil {
+				t.Error("ordinary provider received actor proof")
+			}
+		})
+	}
+}
+
+func TestProviderActorProof(t *testing.T) {
+	const audience = "https://finance.example/oidc"
+	const other = "3303e478-a9e0-42bc-be3f-a8a2760d67a3"
+	for _, tc := range []struct {
+		name                 string
+		uid, dialed          string
+		mintedUID, mintedAud string
+		cleartext, resuming  bool
+		mintErr              error
+		wantOrigin           string
+		wantMints            int32
+	}{
+		{name: "HTTPS", uid: testEgressActorUID, dialed: "192.0.2.1:443", wantOrigin: "https://api.example.com", wantMints: 1},
+		{name: "dialed port wins", uid: testEgressActorUID, dialed: "192.0.2.1:8443", wantOrigin: "https://api.example.com:8443", wantMints: 1},
+		{name: "no dialed port", uid: testEgressActorUID},
+		{name: "no tunnel UID", dialed: "192.0.2.1:443"},
+		{name: "old tunnel on a Control that ignores the UID", uid: other, dialed: "192.0.2.1:443", wantMints: 1},
+		{name: "resuming", uid: testEgressActorUID, dialed: "192.0.2.1:443", resuming: true, wantOrigin: "https://api.example.com", wantMints: 1},
+		{name: "replaced during mint", uid: testEgressActorUID, dialed: "192.0.2.1:443", mintErr: status.Error(codes.Aborted, "UID mismatch"), wantMints: 1},
+		{name: "mint returned another UID", uid: testEgressActorUID, dialed: "192.0.2.1:443", mintedUID: other, wantMints: 1},
+		{name: "wrong audience", uid: testEgressActorUID, dialed: "192.0.2.1:443", mintedAud: "https://bank.example/oidc", wantMints: 1},
+		{name: "cleartext with UID", uid: testEgressActorUID, dialed: "192.0.2.1:80", cleartext: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			leg, policy := extproc.EgressTLSMITMFilterChainName, credentialInjectionPolicySample(testSNI)
+			policy.Rules[0].Https.Ports = ports(443, 8443)
+			if tc.cleartext {
+				leg, policy = extproc.EgressCleartextFilterChainName, cleartextInjectionPolicy(testSNI)
+			}
+			claims := fmt.Sprintf(`{
+				"sub":"actor/default/my-actor", "aud":[%q],
+				"actor.ate.dev":{"atespace":"default","actorName":"my-actor","actorUID":%q}
+			}`, cmp.Or(tc.mintedAud, audience), cmp.Or(tc.mintedUID, testEgressActorUID))
+			client := &egressMockClient{
+				actor: runningActor(), policy: policy,
+				mintErr:   tc.mintErr,
+				mintedJWT: "header." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".signature",
+			}
+			if tc.resuming {
+				client.actor.Status.State = ateapi.ActorState_ACTOR_STATE_RESUMING
+			}
+			p := &fakeProvider{resp: bearerTokenResponse("bank-token")}
+			h := New(client, nil, 0, map[string]Provider{injectionProviderName: {Client: p, ActorJWTAudience: audience}}, actorjwt.New(client), nil, nil)
+			request := func(uid string) *extproc.RequestMetadata {
+				md := withAuthorization(innerMetadata(leg, "GET", "API.EXAMPLE.COM:9000", map[string]string{
+					extproc.ActorUIDFilterStateAttribute: uid, extproc.ConnectAuthorityFilterStateAttribute: tc.dialed,
+				}))
+				md.Headers["actor-jwt"] = "actor-input"
+				md.Headers["actor-uid"] = other
+				md.Headers["destination-origin"] = "https://other.example"
+				return md
+			}
+			res, err := h.HandleRequestHeaders(t.Context(), request(tc.uid))
+			if got := client.mintCalls.Load(); got != tc.wantMints {
+				t.Errorf("mint calls = %d, want %d", got, tc.wantMints)
+			}
+			if tc.wantOrigin == "" {
+				wantStatus(t, err, envoy_type.StatusCode_Forbidden)
+				if p.got != nil {
+					t.Error("contacted provider")
+				}
+				return
+			}
+			wantAllowed(t, res, err)
+			wantMint := &ateapi.MintActorJwtRequest{
+				Actor:     &ateapi.ObjectRef{Atespace: testEgressAtespace, Name: testEgressActor},
+				Audiences: []string{audience}, ExpirationSeconds: 300,
+				Options: &ateapi.MintActorJwtRequest_Options{Uid: testEgressActorUID},
+			}
+			if !proto.Equal(client.lastMint.Load(), wantMint) {
+				t.Error("mint must bind the tunnel UID and the configured audience")
+			}
+			wantProof := &credprovider.ActorProof{
+				ActorUid: testEgressActorUID, ActorJwt: client.mintedJWT, DestinationOrigin: tc.wantOrigin,
+			}
+			if !proto.Equal(p.got.GetActorProof(), wantProof) {
+				t.Error("provider did not receive the expected actor proof")
+			}
+			set := res.Response.GetResponse().GetHeaderMutation().GetSetHeaders()
+			if len(set) != 1 || string(set[0].GetHeader().GetRawValue()) != "Bearer bank-token" {
+				t.Error("expected only the provider credential on the request")
+			}
+
+			// The same tunnel reuses its token. A tunnel opened by the actor
+			// that had the name before is not handed it.
+			if _, err := h.HandleRequestHeaders(t.Context(), request(tc.uid)); err != nil {
+				t.Errorf("second request on the tunnel: %v", err)
+			}
+			if got := client.mintCalls.Load(); got != 1 {
+				t.Errorf("mint calls after a second request = %d, want the cached token", got)
+			}
+			p.got = nil
+			_, err = h.HandleRequestHeaders(t.Context(), request(other))
+			wantStatus(t, err, envoy_type.StatusCode_Forbidden)
+			if p.got != nil {
+				t.Error("a tunnel with another UID reached the provider")
+			}
+			if got := client.mintCalls.Load(); got != 2 {
+				t.Errorf("mint calls after a request with another UID = %d, want a mint of its own", got)
+			}
 		})
 	}
 }
@@ -153,7 +262,7 @@ func TestInjectionPicksProviderByName(t *testing.T) {
 	k8s := &fakeProvider{resp: bearerTokenResponse("from-k8s")}
 	vault := &fakeProvider{resp: bearerTokenResponse("from-vault")}
 	h := New(&egressMockClient{actor: runningActor(), policy: policy}, nil, 0,
-		map[string]credprovider.CredentialProviderClient{"k8s": k8s, "vault": vault}, nil, nil, nil)
+		map[string]Provider{"k8s": {Client: k8s}, "vault": {Client: vault}}, nil, nil, nil)
 
 	md := withAuthorization(innerMetadata(extproc.EgressTLSMITMFilterChainName, "GET", "api.example.com", nil))
 	md.Headers["x-api-key"] = "placeholder"
@@ -185,7 +294,7 @@ func TestInjectionCatchAllProvider(t *testing.T) {
 
 	catchAll := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
 	h := New(&egressMockClient{actor: runningActor(), policy: policy}, nil, 0,
-		map[string]credprovider.CredentialProviderClient{"": catchAll}, nil, nil, nil)
+		map[string]Provider{"": {Client: catchAll}}, nil, nil, nil)
 	if _, err := h.HandleRequestHeaders(context.Background(), md()); err != nil {
 		t.Fatalf("HandleRequestHeaders with a lone \"\" provider: %v", err)
 	}
@@ -196,7 +305,7 @@ func TestInjectionCatchAllProvider(t *testing.T) {
 	catchAll = &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
 	k8s := &fakeProvider{resp: bearerTokenResponse("s3cr3t")}
 	h = New(&egressMockClient{actor: runningActor(), policy: policy}, nil, 0,
-		map[string]credprovider.CredentialProviderClient{"": catchAll, injectionProviderName: k8s}, nil, nil, nil)
+		map[string]Provider{"": {Client: catchAll}, injectionProviderName: {Client: k8s}}, nil, nil, nil)
 	if _, err := h.HandleRequestHeaders(context.Background(), md()); err != nil {
 		t.Fatalf("HandleRequestHeaders with a \"\" provider next to another: %v", err)
 	}
@@ -429,6 +538,10 @@ func TestActorJWTInjection(t *testing.T) {
 				Actor:             &ateapi.ObjectRef{Atespace: testEgressAtespace, Name: testEgressActor},
 				Audiences:         []string{"https://api.example.com"},
 				ExpirationSeconds: 900,
+			}
+			// Only the intercepted leg knows which actor opened the tunnel.
+			if leg == extproc.EgressTLSMITMFilterChainName {
+				want.Options = &ateapi.MintActorJwtRequest_Options{Uid: testEgressActorUID}
 			}
 			if got := client.lastMint.Load(); !proto.Equal(got, want) {
 				t.Errorf("MintActorJwt request = %v, want %v", got, want)

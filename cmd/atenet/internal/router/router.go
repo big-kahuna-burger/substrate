@@ -238,7 +238,7 @@ func (s *RouterServer) Run(ctx context.Context) error {
 		// is set: dial the provider over mTLS and hand the client to the handler.
 		// With no address the handler gets no provider, and a request matching
 		// an injection-requiring rule is denied (see egress.applyEffects).
-		providers := map[string]credprovider.CredentialProviderClient{}
+		providers := map[string]egress.Provider{}
 		for i, address := range s.cfg.CredentialProvider.Addresses {
 			providerName, err := egress.ProviderName(s.cfg.CredentialProvider.Names[i])
 			if err != nil {
@@ -259,7 +259,11 @@ func (s *RouterServer) Run(ctx context.Context) error {
 				return fmt.Errorf("dial credential provider: %w", err)
 			}
 			defer providerConn.Close()
-			providers[providerName] = credprovider.NewCredentialProviderClient(providerConn)
+			provider := egress.Provider{Client: credprovider.NewCredentialProviderClient(providerConn)}
+			if len(s.cfg.CredentialProvider.ActorJWTAudiences) > 0 {
+				provider.ActorJWTAudience = s.cfg.CredentialProvider.ActorJWTAudiences[i]
+			}
+			providers[providerName] = provider
 			slog.InfoContext(ctx, "egress credential injection enabled",
 				slog.String("provider", address),
 				slog.String("provider_name", providerName))

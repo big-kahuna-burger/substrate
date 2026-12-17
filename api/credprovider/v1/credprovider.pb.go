@@ -45,6 +45,10 @@ type FetchSecretRequest struct {
 	// The SPIFFE ID of the actor on whose behalf the secret is fetched, as
 	// verified by the egress gateway. This field always contains a SPIFFE ID.
 	ActorSpiffeId string `protobuf:"bytes,2,opt,name=actor_spiffe_id,json=actorSpiffeId,proto3" json:"actor_spiffe_id,omitempty"`
+	// Present only for HTTPS header injection when the operator configured
+	// an actor JWT audience for this provider. A provider that exchanges the
+	// JWT must reject requests without it.
+	ActorProof    *ActorProof `protobuf:"bytes,3,opt,name=actor_proof,json=actorProof,proto3" json:"actor_proof,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -93,6 +97,84 @@ func (x *FetchSecretRequest) GetActorSpiffeId() string {
 	return ""
 }
 
+func (x *FetchSecretRequest) GetActorProof() *ActorProof {
+	if x != nil {
+		return x.ActorProof
+	}
+	return nil
+}
+
+// ActorProof is an actor JWT the gateway minted for the actor on its
+// authenticated tunnel, with the destination the gateway authorized. It is a
+// token to present to a relying party, not evidence that the actor took part:
+// the provider relies on the gateway for it as it does for actor_spiffe_id.
+// Only accept it from a trusted gateway over mTLS.
+type ActorProof struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Actor UID from the worker certificate on the tunnel.
+	ActorUid string `protobuf:"bytes,1,opt,name=actor_uid,json=actorUid,proto3" json:"actor_uid,omitempty"`
+	// Signed JWT for that UID and the configured audience. Treat it as a
+	// bearer credential. The relying party must verify it before use.
+	ActorJwt string `protobuf:"bytes,2,opt,name=actor_jwt,json=actorJwt,proto3" json:"actor_jwt,omitempty"`
+	// HTTPS origin selected by the gateway, including a non-default dialed
+	// port. The JWT does not sign this value; the gateway's mTLS identity is
+	// all that vouches for it.
+	DestinationOrigin string `protobuf:"bytes,3,opt,name=destination_origin,json=destinationOrigin,proto3" json:"destination_origin,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ActorProof) Reset() {
+	*x = ActorProof{}
+	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActorProof) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActorProof) ProtoMessage() {}
+
+func (x *ActorProof) ProtoReflect() protoreflect.Message {
+	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActorProof.ProtoReflect.Descriptor instead.
+func (*ActorProof) Descriptor() ([]byte, []int) {
+	return file_api_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ActorProof) GetActorUid() string {
+	if x != nil {
+		return x.ActorUid
+	}
+	return ""
+}
+
+func (x *ActorProof) GetActorJwt() string {
+	if x != nil {
+		return x.ActorJwt
+	}
+	return ""
+}
+
+func (x *ActorProof) GetDestinationOrigin() string {
+	if x != nil {
+		return x.DestinationOrigin
+	}
+	return ""
+}
+
 // FetchSecretResponse carries the resolved credential.
 type FetchSecretResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -104,7 +186,7 @@ type FetchSecretResponse struct {
 
 func (x *FetchSecretResponse) Reset() {
 	*x = FetchSecretResponse{}
-	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[1]
+	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -116,7 +198,7 @@ func (x *FetchSecretResponse) String() string {
 func (*FetchSecretResponse) ProtoMessage() {}
 
 func (x *FetchSecretResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[1]
+	mi := &file_api_credprovider_v1_credprovider_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -129,7 +211,7 @@ func (x *FetchSecretResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FetchSecretResponse.ProtoReflect.Descriptor instead.
 func (*FetchSecretResponse) Descriptor() ([]byte, []int) {
-	return file_api_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{1}
+	return file_api_credprovider_v1_credprovider_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *FetchSecretResponse) GetOpaqueBytes() []byte {
@@ -143,10 +225,17 @@ var File_api_credprovider_v1_credprovider_proto protoreflect.FileDescriptor
 
 const file_api_credprovider_v1_credprovider_proto_rawDesc = "" +
 	"\n" +
-	"&api/credprovider/v1/credprovider.proto\x12\x19substrate.credprovider.v1\"N\n" +
+	"&api/credprovider/v1/credprovider.proto\x12\x19substrate.credprovider.v1\"\x96\x01\n" +
 	"\x12FetchSecretRequest\x12\x10\n" +
 	"\x03uri\x18\x01 \x01(\tR\x03uri\x12&\n" +
-	"\x0factor_spiffe_id\x18\x02 \x01(\tR\ractorSpiffeId\"=\n" +
+	"\x0factor_spiffe_id\x18\x02 \x01(\tR\ractorSpiffeId\x12F\n" +
+	"\vactor_proof\x18\x03 \x01(\v2%.substrate.credprovider.v1.ActorProofR\n" +
+	"actorProof\"z\n" +
+	"\n" +
+	"ActorProof\x12\x1b\n" +
+	"\tactor_uid\x18\x01 \x01(\tR\bactorUid\x12 \n" +
+	"\tactor_jwt\x18\x02 \x01(\tB\x03\x80\x01\x01R\bactorJwt\x12-\n" +
+	"\x12destination_origin\x18\x03 \x01(\tR\x11destinationOrigin\"=\n" +
 	"\x13FetchSecretResponse\x12&\n" +
 	"\fopaque_bytes\x18\x01 \x01(\fB\x03\x80\x01\x01R\vopaqueBytes2\x84\x01\n" +
 	"\x12CredentialProvider\x12n\n" +
@@ -164,19 +253,21 @@ func file_api_credprovider_v1_credprovider_proto_rawDescGZIP() []byte {
 	return file_api_credprovider_v1_credprovider_proto_rawDescData
 }
 
-var file_api_credprovider_v1_credprovider_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_api_credprovider_v1_credprovider_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_api_credprovider_v1_credprovider_proto_goTypes = []any{
 	(*FetchSecretRequest)(nil),  // 0: substrate.credprovider.v1.FetchSecretRequest
-	(*FetchSecretResponse)(nil), // 1: substrate.credprovider.v1.FetchSecretResponse
+	(*ActorProof)(nil),          // 1: substrate.credprovider.v1.ActorProof
+	(*FetchSecretResponse)(nil), // 2: substrate.credprovider.v1.FetchSecretResponse
 }
 var file_api_credprovider_v1_credprovider_proto_depIdxs = []int32{
-	0, // 0: substrate.credprovider.v1.CredentialProvider.FetchSecret:input_type -> substrate.credprovider.v1.FetchSecretRequest
-	1, // 1: substrate.credprovider.v1.CredentialProvider.FetchSecret:output_type -> substrate.credprovider.v1.FetchSecretResponse
-	1, // [1:2] is the sub-list for method output_type
-	0, // [0:1] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	1, // 0: substrate.credprovider.v1.FetchSecretRequest.actor_proof:type_name -> substrate.credprovider.v1.ActorProof
+	0, // 1: substrate.credprovider.v1.CredentialProvider.FetchSecret:input_type -> substrate.credprovider.v1.FetchSecretRequest
+	2, // 2: substrate.credprovider.v1.CredentialProvider.FetchSecret:output_type -> substrate.credprovider.v1.FetchSecretResponse
+	2, // [2:3] is the sub-list for method output_type
+	1, // [1:2] is the sub-list for method input_type
+	1, // [1:1] is the sub-list for extension type_name
+	1, // [1:1] is the sub-list for extension extendee
+	0, // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_api_credprovider_v1_credprovider_proto_init() }
@@ -190,7 +281,7 @@ func file_api_credprovider_v1_credprovider_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_credprovider_v1_credprovider_proto_rawDesc), len(file_api_credprovider_v1_credprovider_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

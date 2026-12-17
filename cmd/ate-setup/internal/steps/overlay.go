@@ -600,15 +600,19 @@ func replaceManifestMarker(raw []byte, marker, block string) ([]byte, error) {
 	return []byte(strings.Join(out, "\n")), nil
 }
 
-// emitEgressInjectFlags writes the name, address and server name flags of each
-// provider in order, then the CA and client certificate every provider shares.
+// The gateway pairs repeated flags by index. Emit an empty audience for
+// ordinary providers only when another provider requests actor proof.
 func emitEgressInjectFlags(providers []config.CredentialProvider) string {
+	withProof := slices.ContainsFunc(providers, func(p config.CredentialProvider) bool { return p.ActorJWTAudience != "" })
 	var flags string
 	for _, p := range providers {
 		flags += fmt.Sprintf(`- --credential-provider-name=%s
 - --credential-provider-address=%s
 - --credential-provider-server-name=%s
 `, p.Name, p.Address, p.ServerName())
+		if withProof {
+			flags += fmt.Sprintf("- --credential-provider-actor-jwt-audience=%s\n", p.ActorJWTAudience)
+		}
 	}
 	return flags + `- --credential-provider-ca-file=/run/servicedns.podcert.ate.dev/trust-bundle.pem
 - --credential-provider-client-cert=/run/podidentity.podcert.ate.dev/credential-bundle.pem`

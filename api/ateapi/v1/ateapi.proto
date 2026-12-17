@@ -2797,6 +2797,16 @@ message GetTagRequest {
 
 // Request message for MintActorJwt.
 message MintActorJwtRequest {
+  // Options are the preconditions for issuing an actor JWT.
+  message Options {
+    // Mint only for this actor UID. A mismatch returns `ABORTED` before
+    // signing. Empty skips the check.
+    //
+    // +k8s:optional
+    // +k8s:format=k8s-uuid
+    string uid = 1;
+  }
+
   // The actor for which the JWT should be issued.
   //
   // Must be a valid actor that currently exists according to the actor store.
@@ -2830,6 +2840,11 @@ message MintActorJwtRequest {
   // +k8s:ifDisabled(EgressClientCertificates)=+k8s:forbidden
   bytes client_certificate_sha256 = 4
       [ (field).preview_gate.name = "EgressClientCertificates" ];
+
+  // Optional guards against actor name reuse.
+  //
+  // +k8s:optional
+  Options options = 5;
 }
 
 // Response message for MintActorJwt.

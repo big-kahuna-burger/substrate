@@ -113,12 +113,15 @@ func (h *Handler) handleRequest(ctx context.Context, md *extproc.RequestMetadata
 	}
 	effectsCtx, cancel := context.WithTimeout(ctx, injectionTimeout)
 	defer cancel()
-	actorUID := md.Attribute(extproc.ActorUIDFilterStateAttribute)
+	var actorUID string
+	if decrypted {
+		actorUID = md.Attribute(extproc.ActorUIDFilterStateAttribute)
+	}
 	clientCert, err := h.clientCertificate(effectsCtx, ref, actorUID, dest, decision.TLSEffects.GetClientCertificate())
 	if err != nil {
 		return extproc.Result{}, err
 	}
-	injected, err := h.applyEffects(effectsCtx, ref, dest, md.Headers, decision.Effects, clientCert)
+	injected, err := h.applyEffects(effectsCtx, actorID{ref: ref, uid: actorUID}, dest, md.Headers, decision.Effects, clientCert)
 	if err != nil {
 		return extproc.Result{}, err
 	}

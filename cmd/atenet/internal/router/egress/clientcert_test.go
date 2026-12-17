@@ -348,7 +348,7 @@ func TestCredentialClientCertificate(t *testing.T) {
 	provider := &fakeProvider{resp: &credprovider.FetchSecretResponse{OpaqueBytes: bundle}}
 	client := newCertMockClient(t, clientCertPolicy(credentialCertSource(uri)))
 	certs := NewClientCertificates(client)
-	h := New(client, nil, 0, map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}, actorjwt.New(client), nil, certs)
+	h := New(client, nil, 0, map[string]Provider{injectionProviderName: {Client: provider}}, actorjwt.New(client), nil, certs)
 
 	var names []string
 	for range 2 {
@@ -416,7 +416,7 @@ func TestClientCertificateDenials(t *testing.T) {
 				certs = NewClientCertificates(client)
 			}
 			provider := &fakeProvider{resp: &credprovider.FetchSecretResponse{OpaqueBytes: tc.bundle}}
-			h := New(client, nil, 0, map[string]credprovider.CredentialProviderClient{injectionProviderName: provider}, actorjwt.New(client), nil, certs)
+			h := New(client, nil, 0, map[string]Provider{injectionProviderName: {Client: provider}}, actorjwt.New(client), nil, certs)
 			var attrs map[string]string
 			if tc.noUID {
 				attrs = map[string]string{extproc.ActorUIDFilterStateAttribute: ""}

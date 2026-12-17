@@ -77,6 +77,12 @@ const (
 // not to the actor.
 const deniedBody = "egress denied"
 
+// Provider pairs a credential client with its optional actor proof audience.
+type Provider struct {
+	Client           credprovider.CredentialProviderClient
+	ActorJWTAudience string
+}
+
 // Handler authenticates the actor behind each egress CONNECT and authorizes
 // the traffic inside the tunnel against the actor's EgressPolicy.
 type Handler struct {
@@ -95,7 +101,7 @@ type Handler struct {
 	//
 	// A special case of a map consisting of a single entry with empty string
 	// ("") key will match all provider URIs.
-	providers map[string]credprovider.CredentialProviderClient
+	providers map[string]Provider
 	// clientCerts holds the upstream client certificates the dataplane fetches
 	// over SDS. Nil when nothing serves them, and a request whose rule selects
 	// one is denied.
@@ -120,7 +126,7 @@ func New(
 	apiClient ateapi.ControlClient,
 	loadActorIdentityRoots func() (*x509.CertPool, error),
 	policyCacheTTL time.Duration,
-	providers map[string]credprovider.CredentialProviderClient,
+	providers map[string]Provider,
 	actorJWTs *actorjwt.Minter,
 	tokens *tokenexchange.Broker,
 	clientCerts *ClientCertificates,

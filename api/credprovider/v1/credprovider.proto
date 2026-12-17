@@ -38,6 +38,30 @@ message FetchSecretRequest {
   // The SPIFFE ID of the actor on whose behalf the secret is fetched, as
   // verified by the egress gateway. This field always contains a SPIFFE ID.
   string actor_spiffe_id = 2;
+
+  // Present only for HTTPS header injection when the operator configured
+  // an actor JWT audience for this provider. A provider that exchanges the
+  // JWT must reject requests without it.
+  ActorProof actor_proof = 3;
+}
+
+// ActorProof is an actor JWT the gateway minted for the actor on its
+// authenticated tunnel, with the destination the gateway authorized. It is a
+// token to present to a relying party, not evidence that the actor took part:
+// the provider relies on the gateway for it as it does for actor_spiffe_id.
+// Only accept it from a trusted gateway over mTLS.
+message ActorProof {
+  // Actor UID from the worker certificate on the tunnel.
+  string actor_uid = 1;
+
+  // Signed JWT for that UID and the configured audience. Treat it as a
+  // bearer credential. The relying party must verify it before use.
+  string actor_jwt = 2 [ debug_redact = true ];
+
+  // HTTPS origin selected by the gateway, including a non-default dialed
+  // port. The JWT does not sign this value; the gateway's mTLS identity is
+  // all that vouches for it.
+  string destination_origin = 3;
 }
 
 // FetchSecretResponse carries the resolved credential.

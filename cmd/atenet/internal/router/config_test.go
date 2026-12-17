@@ -26,6 +26,41 @@ import (
 	"go.ate.dev/substrate/internal/serverboot/pprofserver"
 )
 
+func TestProviderActorJWTAudience(t *testing.T) {
+	const name = "--credential-provider-name=exchange.example"
+	const audience = "--credential-provider-actor-jwt-audience=https://finance.example/oidc"
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr bool
+	}{
+		{"named provider", []string{name, audience}, false},
+		{"mixed providers", []string{
+			"--credential-provider-name=k8s.io", "--credential-provider-actor-jwt-audience=",
+			name, "--credential-provider-address=exchange:443", audience,
+		}, false},
+		{"agentgateway", []string{"--atenet-dataplane=agentgateway", name, audience}, true},
+		{"ingress", []string{"--mode=ingress", "--envoy-cert-path=cert", "--ingress-client-ca-file=ca", name, audience}, true},
+		{"plaintext", []string{name, "--credential-provider-insecure", audience}, true},
+		{"catch-all", []string{"--credential-provider-name=", audience}, true},
+		{"missing audience for second provider", []string{"--credential-provider-name=k8s.io", "--credential-provider-address=k8s:443", name, audience}, true},
+		{"audience that is not a URL", []string{name, "--credential-provider-actor-jwt-audience=sts.amazonaws.com"}, false},
+		{"invalid audience", []string{name, "--credential-provider-actor-jwt-audience=finance example"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var cfg routerConfig
+			fs := pflag.NewFlagSet("router", pflag.ContinueOnError)
+			bindRouterFlags(fs, &cfg)
+			if err := fs.Parse(append([]string{"--mode=egress", "--credential-provider-address=provider:443"}, tc.args...)); err != nil {
+				t.Fatal(err)
+			}
+			if err := cfg.validate(); (err != nil) != tc.wantErr {
+				t.Errorf("validate() = %v, want error %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestRouterConfigValidate(t *testing.T) {
 	tests := []struct {
 		name    string

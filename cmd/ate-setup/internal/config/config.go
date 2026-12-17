@@ -34,6 +34,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/validation"
 
 	"go.ate.dev/substrate/cmd/ate-setup/internal/images"
+	"go.ate.dev/substrate/internal/egresspolicy"
 	"go.ate.dev/substrate/internal/installdefaults"
 	"go.ate.dev/substrate/pkg/postgressetup"
 )
@@ -655,15 +656,17 @@ const credentialProviderKey = "atenet.egress.credentialProvider"
 // credentialProviderUsage lists the accepted --credential-provider values.
 const credentialProviderUsage = `{"name":"k8s.io"} for the bundled Kubernetes Secrets provider, ` +
 	`{"enabled":false} to turn egress credential injection off, ` +
-	`or {"name":"<provider>","address":"<host>:<port>"} for a provider you deploy; ` +
+	`or {"name":"<provider>","address":"<host>:<port>"} for a provider you deploy ` +
+	`(optionally set actorJwtAudience to have the Envoy gateway send it an actor JWT with that audience); ` +
 	`a JSON array of provider objects selects several`
 
 // credentialProviderSpec is the schema of the --credential-provider JSON.
 type credentialProviderSpec struct {
 	// Enabled defaults to true when absent.
-	Enabled *bool  `json:"enabled"`
-	Name    string `json:"name"`
-	Address string `json:"address"`
+	Enabled          *bool  `json:"enabled"`
+	Name             string `json:"name"`
+	Address          string `json:"address"`
+	ActorJWTAudience string `json:"actorJwtAudience"`
 }
 
 // CredentialProvider is the credential provider the egress gateway is pointed
@@ -674,6 +677,8 @@ type CredentialProvider struct {
 	Name string
 	// Address is the host:port the gateway dials the provider at.
 	Address string
+	// ActorJWTAudience opts this provider into actor proof for HTTPS headers.
+	ActorJWTAudience string
 }
 
 // Enabled reports whether the gateway is given a provider.
@@ -715,8 +720,8 @@ func credentialProvider(raw string) (CredentialProvider, error) {
 	}
 
 	if spec.Enabled != nil && !*spec.Enabled {
-		if spec.Name != "" || spec.Address != "" {
-			return invalid("enabled false takes no name or address")
+		if spec.Name != "" || spec.Address != "" || spec.ActorJWTAudience != "" {
+			return invalid("enabled false takes no name, address or actorJwtAudience")
 		}
 		return CredentialProvider{}, nil
 	}
@@ -735,7 +740,15 @@ func credentialProvider(raw string) (CredentialProvider, error) {
 	} else if host, port, err := net.SplitHostPort(spec.Address); err != nil || host == "" || port == "" {
 		return invalid("address must be host:port, got %q", spec.Address)
 	}
-	return CredentialProvider{Name: spec.Name, Address: spec.Address}, nil
+	if spec.ActorJWTAudience != "" {
+		if spec.Name == K8sCredentialProviderName {
+			return invalid("the Kubernetes Secrets provider does not use actor proof")
+		}
+		if err := egresspolicy.ValidateProviderAudience(spec.ActorJWTAudience); err != nil {
+			return invalid("actorJwtAudience: %v", err)
+		}
+	}
+	return CredentialProvider{Name: spec.Name, Address: spec.Address, ActorJWTAudience: spec.ActorJWTAudience}, nil
 }
 
 // CredentialProviders parses --credential-provider, which is one of:

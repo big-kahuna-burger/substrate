@@ -393,6 +393,7 @@ select several providers; any other key is an error:
 | `enabled` | Defaults to `true`. `false` turns injection off, and then no other key is allowed. An array entry can't be `false` |
 | `name` | Required unless `enabled` is `false`. A DNS name: `k8s.io` for the bundled Kubernetes Secrets provider, or the name of a provider you deploy, which is the host of the `ate-secret://` URIs it serves, e.g. `vault.example.com` for `ate-secret://vault.example.com/...`. Names in an array must differ. A policy URI naming no configured provider fails closed |
 | `address` | The `host:port` the gateway dials the provider at. Required for a provider you deploy; optional with `k8s.io`, where it defaults to the bundled provider's Service, `k8s-credential-provider.ate-system.svc:50051` |
+| `actorJwtAudience` | Optional. The audience of the actor JWT the Envoy gateway sends this provider, see [actor proof](#actor-proof). Up to 512 bytes, no spaces. Only for a custom provider trusted to receive actor JWTs |
 
 For example:
 
@@ -590,8 +591,11 @@ and recreated, the channel can sit in connect backoff for up to a couple of
 minutes before re-resolving; injection fails closed with 503 (deliberately
 retryable) until it reconnects.
 
-**Actor JWTs and exchanged tokens follow the actor's name.** The gateway
-caches both by actor name. An actor that is deleted and recreated under the
+**Exchanged tokens follow the actor's name, and so do actor JWTs outside an
+intercepted HTTPS connection.** On an intercepted HTTPS connection the gateway
+mints and caches an injected actor JWT for the actor UID in the tunnel's
+worker certificate, when it carries one. Everything else it caches by actor
+name. There, an actor that is deleted and recreated under the
 same name can get its predecessor's token until that token's refresh point:
 up to two thirds of its lifetime for an actor JWT (up to 40 minutes for a
 one-hour JWT), and up to two thirds of its lifetime (60 seconds without
@@ -648,6 +652,47 @@ A provider should:
 request: `NotFound` and `PermissionDenied` deny with 403 (retrying cannot
 succeed); `Unavailable` and `DeadlineExceeded` fail closed with a retryable
 503; any other code denies with 403.
+
+### Actor proof
+
+If a custom provider exchanges actor JWTs, let the Envoy gateway mint them.
+Set `actorJwtAudience` to the audience the relying party expects. It doesn't
+have to be a URL: AWS expects `sts.amazonaws.com` and Microsoft Entra
+`api://AzureADTokenExchange`. Leave it unset for other providers. Only enable
+this for a named mTLS provider you trust with bearer credentials.
+
+```bash
+go run ./cmd/ate-setup deploy atenet --atenet-dataplane=envoy \
+  --credential-provider='{"name":"broker.example","address":"broker.ate-system.svc:50051","actorJwtAudience":"https://issuer.example/oidc"}'
+```
+
+A provider has one audience. If it serves several relying parties, list it
+once for each under a different name, with the same address and that relying
+party's audience. Otherwise a token meant for one relying party is valid at
+the others.
+
+The JWT is not evidence that the actor took part in the request. The gateway
+mints it under its own role, and the provider relies on the gateway for it as
+it does for `actor_spiffe_id`. What the provider gains is a token a relying
+party can verify, without holding the `egress_gateway` role itself.
+
+For an HTTPS header lookup, the gateway requests a 300-second JWT with the
+tunnel certificate's actor UID as a
+[mint precondition](../reference/api-guide.md#mintactorjwt). Control refuses
+when the name now belongs to another actor. The gateway reuses the token for
+that actor UID and audience until 100 seconds of its lifetime remain. Upgrade
+Control first. Older servers ignore the precondition, so the gateway checks
+the identity and audience of the returned token before contacting the
+provider. Cleartext and client certificate lookups fail closed for this
+provider, and so does a tunnel whose worker certificate carries no actor UID.
+The gateway logs the reason for each of these denials.
+
+Require `FetchSecretRequest.actor_proof` on the provider. Check `actor_uid`
+against the signed identity and `actor_spiffe_id`. The relying party must
+verify `actor_jwt`, including its issuer, signature, audience and lifetime.
+Authorize `destination_origin` separately. The gateway states the HTTPS host
+and dialed port over mTLS (omitting port 443). The JWT does not sign the
+destination. Never log the JWT or return it to the actor.
 
 ### The reference provider
 
